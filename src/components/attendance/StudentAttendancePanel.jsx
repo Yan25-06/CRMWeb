@@ -6,7 +6,7 @@ import { Badge, toast } from '@/components/ui'
 import { sessionService } from '@/services/sessionService'
 import { attendanceService } from '@/services/attendanceService'
 import { enrollmentService } from '@/services/enrollmentService'
-import { isSessionApplicable, toDateKey, todayKey } from '@/utils/attendance'
+import { attendanceStatus, isSessionApplicable, toDateKey, todayKey } from '@/utils/attendance'
 
 export const StudentAttendancePanel = ({ student, classId, onClose }) => {
   const [sessions, setSessions] = useState([])
@@ -45,7 +45,7 @@ export const StudentAttendancePanel = ({ student, classId, onClose }) => {
           session,
           no,
           hasRecord: !!att,
-          present: att ? att.present : true,  // mặc định có mặt
+          present: att?.present ?? null,  // null = chưa điểm danh
           note: att ? att.note : ''
         }
       })
@@ -58,9 +58,11 @@ export const StudentAttendancePanel = ({ student, classId, onClose }) => {
     return history.filter(h => h.session.date <= today)
   }, [history])
 
-  const presentCount = relevantHistory.filter(h => h.present === true).length
-  const totalCount = relevantHistory.length
-  const percent = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0
+  // Chỉ buổi đã điểm danh (có mặt/vắng) mới vào mẫu số chuyên cần.
+  const presentCount = relevantHistory.filter(h => attendanceStatus(h) === 'present').length
+  const unmarkedCount = relevantHistory.filter(h => attendanceStatus(h) === null).length
+  const totalCount = relevantHistory.length - unmarkedCount
+  const percent = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : null
 
   const formatDate = (isoStr) => {
     if (!isoStr) return ''
@@ -101,8 +103,13 @@ export const StudentAttendancePanel = ({ student, classId, onClose }) => {
           <div className="bg-navy-50 rounded-2xl p-6 flex flex-col items-center justify-center gap-3">
             <AttendanceRingChart present={presentCount} total={totalCount} size={80} />
             <div className="text-center">
-              <p className="font-semibold text-navy-800">Tỷ lệ chuyên cần: {percent}%</p>
-              <p className="text-sm text-navy-500">Đã đi học {presentCount}/{totalCount} buổi</p>
+              <p className="font-semibold text-navy-800">
+                Tỷ lệ chuyên cần: {percent === null ? '—' : `${percent}%`}
+              </p>
+              <p className="text-sm text-navy-500">Đã đi học {presentCount}/{totalCount} buổi đã điểm danh</p>
+              {unmarkedCount > 0 && (
+                <p className="text-xs text-amber-700 mt-0.5">{unmarkedCount} buổi chưa điểm danh (không tính)</p>
+              )}
               {enrolledDate && (
                 <p className="text-xs text-navy-500 mt-0.5">Vào lớp từ {formatDate(enrolledDate)}</p>
               )}
@@ -152,7 +159,7 @@ export const StudentAttendancePanel = ({ student, classId, onClose }) => {
                         <td className="px-4 py-3 text-right">
                           {h.present === true && <Badge variant="success">Có mặt</Badge>}
                           {h.present === false && <Badge variant="danger">Vắng</Badge>}
-                          {h.present === null && <Badge variant="gray">Chưa chấm</Badge>}
+                          {h.present == null && <Badge variant="gray">Chưa điểm danh</Badge>}
                         </td>
                       </tr>
                     ))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  toDateKey, dateKeyToISO, isSessionApplicable, summarizeAttendance,
+  toDateKey, dateKeyToISO, isSessionApplicable, summarizeAttendance, attendanceStatus,
 } from '../src/utils/attendance.js'
 
 let passed = 0
@@ -63,16 +63,45 @@ test('summarizeAttendance: vào lớp sau 8 buổi, vắng cả 2 buổi sau →
   assert.deepEqual(r.absentDates, ['2026-11-05', '2026-11-08'])
 })
 
-test('summarizeAttendance: thiếu bản ghi = có mặt (chỉ trong các buổi áp dụng)', () => {
+test('summarizeAttendance: thiếu bản ghi = chưa điểm danh, không tính vào chuyên cần', () => {
   const r = summarizeAttendance(sessions, lateEnroll, () => undefined)
-  assert.equal(r.total, 2)
+  assert.equal(r.total, 0)
+  assert.equal(r.present, 0)
+  assert.equal(r.unmarked, 2)
+  assert.equal(r.rate, null)
+})
+
+test('summarizeAttendance: bản ghi chỉ có ghi chú (present null) = chưa điểm danh', () => {
+  const recs = new Map([['new1', { present: true }], ['new2', { present: null, note: 'Đến muộn?' }]])
+  const r = summarizeAttendance(sessions, lateEnroll, id => recs.get(id))
+  assert.equal(r.total, 1)
+  assert.equal(r.unmarked, 1)
   assert.equal(r.rate, 1)
 })
 
+test('summarizeAttendance: 1 có mặt + 1 vắng + buổi chưa điểm danh → 50%', () => {
+  const recs = new Map([['new1', { present: true }], ['new2', { present: false }]])
+  const r = summarizeAttendance(
+    [...sessions, { id: 'new3', date: '2026-11-12' }], lateEnroll, id => recs.get(id)
+  )
+  assert.equal(r.total, 2)
+  assert.equal(r.absent, 1)
+  assert.equal(r.unmarked, 1)
+  assert.equal(r.rate, 0.5)
+})
+
+test('attendanceStatus: true/false/null/undefined', () => {
+  assert.equal(attendanceStatus({ present: true }), 'present')
+  assert.equal(attendanceStatus({ present: false }), 'absent')
+  assert.equal(attendanceStatus({ present: null }), null)
+  assert.equal(attendanceStatus(undefined), null)
+})
+
 test('summarizeAttendance: bản ghi cũ trước ngày vào lớp vẫn được tính', () => {
-  const recs = new Map([['old8', { present: true }]])
+  const recs = new Map([['old8', { present: true }], ['new1', { present: true }]])
   const r = summarizeAttendance(sessions, lateEnroll, id => recs.get(id))
-  assert.equal(r.total, 3)
+  assert.equal(r.total, 2)
+  assert.equal(r.unmarked, 1)  // new2 áp dụng nhưng chưa điểm danh
 })
 
 test('summarizeAttendance: không có buổi áp dụng → rate null', () => {
@@ -81,9 +110,10 @@ test('summarizeAttendance: không có buổi áp dụng → rate null', () => {
   assert.equal(r.rate, null)
 })
 
-test('summarizeAttendance: học sinh từ đầu khóa → tính mọi buổi', () => {
+test('summarizeAttendance: học sinh từ đầu khóa → mọi buổi áp dụng (đều chưa điểm danh)', () => {
   const r = summarizeAttendance(sessions, { enrolledAt: '2026-09-01' }, () => undefined)
-  assert.equal(r.total, 10)
+  assert.equal(r.unmarked, 10)
+  assert.equal(r.total, 0)
 })
 
 console.log(`\n${passed} test passed`)
