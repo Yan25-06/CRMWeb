@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { clsx } from 'clsx'
-import { Trash2, FileText, Pencil } from 'lucide-react'
+import { Trash2, FileText, Pencil, CheckCheck } from 'lucide-react'
 import { Button, Card, toast, Skeleton, ConfirmModal } from '@/components/ui'
 import { SessionSelector } from '@/components/classes/SessionSelector'
 import { SessionModal } from '@/components/classes/SessionModal'
@@ -12,7 +12,7 @@ import { attendanceService } from '@/services/attendanceService'
 import { studentService } from '@/services/studentService'
 import { enrollmentService } from '@/services/enrollmentService'
 import { getInitials } from '@/utils/helpers'
-import { isSessionApplicable, summarizeAttendance, todayKey } from '@/utils/attendance'
+import { attendanceStatus, isSessionApplicable, summarizeAttendance, todayKey } from '@/utils/attendance'
 
 // Update-or-insert one student's attendance cell in a local record array.
 const patchCell = (records, sessionId, studentId, patch) => {
@@ -22,8 +22,8 @@ const patchCell = (records, sessionId, studentId, patch) => {
     next[idx] = { ...next[idx], ...patch }
     return next
   }
-  // Default present: a student with no record yet is treated as "Có mặt".
-  return [...records, { sessionId, studentId, present: true, note: '', ...patch }]
+  // Không có mặc định: học sinh chưa có bản ghi = chưa điểm danh (present null).
+  return [...records, { sessionId, studentId, present: null, note: '', ...patch }]
 }
 
 export const AttendanceTab = ({ classId, scheduleTime }) => {
@@ -39,6 +39,7 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
   const [selectedStudent, setSelectedStudent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [confirmDeleteSession, setConfirmDeleteSession] = useState(false)
+  const [markingAll, setMarkingAll] = useState(false)
 
   // Load sessions, roster, and class-wide attendance (for the chuyên cần column)
   const loadData = useCallback(async () => {
@@ -117,16 +118,17 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
     const session = sessions.find(s => s.id === activeSessionId)
     if (!session) return
     const prev = attendance.find(a => a.studentId === studentId)
-    const snapshot = { present: prev ? prev.present : true, note: prev ? (prev.note ?? '') : '' }
+    const snapshot = { present: prev?.present ?? null, note: prev ? (prev.note ?? '') : '' }
     const optimistic = { ...snapshot, ...patch }
     setAttendance(curr => patchCell(curr, activeSessionId, studentId, optimistic))
     try {
+      // Chỉ gửi field đang đổi: lưu ghi chú không ngầm tích "Có mặt"/"Vắng".
       await attendanceService.upsert({
         sessionId: activeSessionId,
         studentId,
         date: session.date,
-        present: optimistic.present,
-        ...(patch.note !== undefined ? { note: optimistic.note } : {}),
+        ...(patch.present !== undefined ? { present: patch.present } : {}),
+        ...(patch.note !== undefined ? { note: patch.note } : {}),
       })
     } catch (err) {
       setAttendance(curr => patchCell(curr, activeSessionId, studentId, snapshot))
@@ -181,14 +183,36 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
     }))
   }, [students, sessions, classAttendance, attendance, activeSessionId, enrollByStudent])
 
-  // Mặc định có mặt: chỉ trừ những HS đang hoạt động bị tick "Vắng" — tính trên
-  // học viên áp dụng cho buổi này.
+  // Điểm danh tường minh: đếm riêng Có mặt / Vắng / Chưa điểm danh trên các HS
+  // đang hoạt động áp dụng cho buổi này (HS tạm ngưng không điểm danh).
   const activeInSession = sessionStudents.filter(st => enrollByStudent.get(st.id)?.status === 'active')
   const totalActive = activeInSession.length
-  const absentCount = activeInSession
-    .filter(st => attendance.find(a => a.studentId === st.id)?.present === false)
-    .length
-  const presentCount = totalActive - absentCount
+  const statusOf = (studentId) => attendanceStatus(attendance.find(a => a.studentId === studentId))
+  const presentCount = activeInSession.filter(st => statusOf(st.id) === 'present').length
+  const absentCount = activeInSession.filter(st => statusOf(st.id) === 'absent').length
+  const unmarkedIds = activeInSession.filter(st => statusOf(st.id) === null).map(st => st.id)
+
+  // Tích "Có mặt" cho mọi HS còn chưa điểm danh — thao tác chủ động của GV, không
+  // đụng tới HS đã tích (kể cả "Vắng").
+  const handleMarkAllPresent = async () => {
+    const session = sessions.find(s => s.id === activeSessionId)
+    if (!session || unmarkedIds.length === 0) return
+    const ids = unmarkedIds
+    const before = attendance
+    setMarkingAll(true)
+    setAttendance(curr => ids.reduce(
+      (acc, id) => patchCell(acc, activeSessionId, id, { present: true }), curr
+    ))
+    try {
+      await attendanceService.markMany(activeSessionId, session.date, ids, true)
+      toast.success(`Đã tích có mặt cho ${ids.length} học viên`)
+    } catch (err) {
+      setAttendance(before)
+      toast.error(`Không thể lưu điểm danh, đã hoàn tác: ${err?.message || 'lỗi không xác định'}`)
+    } finally {
+      setMarkingAll(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -227,9 +251,26 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
         
         {activeSessionId && (
           <div className="flex items-center gap-2">
-              <div className="px-3 py-1.5 bg-navy-50 rounded-xl text-sm font-medium text-navy-800 border border-navy-100">
-                Có mặt: <span className="text-emerald-600">{presentCount}</span> / {totalActive}
+              <div className="px-3 py-1.5 bg-navy-50 rounded-xl text-sm font-medium text-navy-800 border border-navy-100 flex items-center gap-3">
+                <span>Có mặt <span className="text-emerald-700">{presentCount}</span></span>
+                <span>Vắng <span className="text-red-600">{absentCount}</span></span>
+                <span className={clsx(unmarkedIds.length > 0 && 'text-amber-700')}>
+                  Chưa điểm danh {unmarkedIds.length}
+                </span>
+                <span className="text-navy-500">/ {totalActive}</span>
               </div>
+              {unmarkedIds.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleMarkAllPresent}
+                  disabled={markingAll}
+                  title="Tích có mặt cho các học viên còn chưa điểm danh"
+                >
+                  <CheckCheck size={16} />
+                  Có mặt tất cả
+                </Button>
+              )}
               <button
                 onClick={handleEditSession}
                 className="p-1.5 text-navy-400 hover:text-navy-700 hover:bg-navy-50 rounded-lg transition-colors"
@@ -282,7 +323,7 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
                   const enroll = enrollByStudent.get(student.id)
                   const isPaused = enroll?.status === 'paused'
                   const att = attendance.find(a => a.studentId === student.id)
-                  const present = att ? att.present : true  // mặc định có mặt
+                  const present = att?.present ?? null  // null = chưa điểm danh
                   const note = att ? att.note : ''
                   const rate = attendanceRates[student.id] ?? null
 
@@ -331,7 +372,7 @@ export const AttendanceTab = ({ classId, scheduleTime }) => {
                         {!isPaused ? (
                           <HomeworkNoteCell
                             note={note || ''}
-                            onSave={(val) => persistCell(student.id, { present, note: val })}
+                            onSave={(val) => persistCell(student.id, { note: val })}
                           />
                         ) : (
                           <span className="text-xs text-navy-400 italic">Không áp dụng</span>

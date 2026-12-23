@@ -11,8 +11,9 @@ import { summarizeAttendance } from '@/utils/attendance'
 
 const EMPTY_ATT = { sessions: [], records: [], enrollments: [] }
 
-// Mặc định có mặt; mẫu số = số buổi trong khoảng mà học sinh đã ở trong lớp
-// (từ ngày vào lớp — xem utils/attendance.js), không phải mọi buổi của lớp.
+// Điểm danh tường minh; mẫu số = số buổi ĐÃ điểm danh trong khoảng mà học sinh
+// đã ở trong lớp (từ ngày vào lớp — xem utils/attendance.js). Buổi chưa điểm
+// danh không tính.
 const calcAttendancePct = (studentId, { sessions, records, enrollments }) => {
   const enrollment = enrollments.find(e => e.studentId === studentId) ?? null
   const bySession = new Map(

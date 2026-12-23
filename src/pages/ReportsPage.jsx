@@ -11,7 +11,7 @@ import { studentService }        from '@/services/studentService'
 import { enrollmentService }     from '@/services/enrollmentService'
 import { sessionService }        from '@/services/sessionService'
 import { attendanceService }     from '@/services/attendanceService'
-import { isSessionApplicable }   from '@/utils/attendance'
+import { attendanceStatus, isSessionApplicable } from '@/utils/attendance'
 import { mockTestService }       from '@/services/mockTestService'
 import { mockTestResultService } from '@/services/mockTestResultService'
 import { feeService }            from '@/services/feeService'
@@ -103,8 +103,11 @@ const AttendanceCard = ({ classId }) => {
             monthSessions.forEach(ses => {
               const a = attMap.get(`${ses.id}_${s.id}`)
               if (!isSessionApplicable(ses.date, enrollMap.get(s.id), !!a)) return
+              // Chỉ tính ô đã điểm danh; chưa điểm danh không vào mẫu số.
+              const status = attendanceStatus(a)
+              if (status === null) return
               total++
-              if (!a || a.present !== false) present++
+              if (status === 'present') present++
             })
           })
           return total ? Math.round((present / total) * 100) : null
@@ -140,7 +143,7 @@ const AttendanceCard = ({ classId }) => {
           date: fmtDate(ses.date),
           topic: ses.topic || '—',
           student: st.name,
-          status: (!a || a.present !== false) ? 'Có mặt' : 'Vắng',
+          status: { present: 'Có mặt', absent: 'Vắng' }[attendanceStatus(a)] ?? 'Chưa điểm danh',
         })
       })
     })

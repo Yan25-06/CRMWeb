@@ -85,15 +85,16 @@ export const attendanceService = {
   },
 
   // Upsert one attendance cell keyed on (session_id, student_id).
-  // Default present (mặc định có mặt); `note` only written when provided so a
-  // present-only toggle keeps any existing note.
+  // Không có trạng thái mặc định: `present` (true/false) và `note` chỉ ghi khi
+  // được truyền — lưu ghi chú không ngầm tích trạng thái, tích trạng thái không
+  // xóa ghi chú cũ. Bản ghi mới chỉ có ghi chú → present null = chưa điểm danh.
   async upsert(record) {
     const payload = {
       session_id: record.sessionId,
       student_id: record.studentId,
       date: record.date,
-      present: record.present ?? true,
     }
+    if (record.present !== undefined) payload.present = record.present
     if (record.note !== undefined) payload.note = record.note
     const { data, error } = await supabase
       .from('attendance')
@@ -104,9 +105,24 @@ export const attendanceService = {
     return fromDB(data)
   },
 
+  // Tích cùng một trạng thái cho nhiều học sinh của một buổi trong 1 request
+  // (nút "Có mặt tất cả" ở tab Điểm danh). Giữ nguyên ghi chú đã có.
+  async markMany(sessionId, date, studentIds, present) {
+    if (!studentIds.length) return []
+    const rows = studentIds.map(studentId => ({
+      session_id: sessionId, student_id: studentId, date, present,
+    }))
+    const { data, error } = await supabase
+      .from('attendance')
+      .upsert(rows, { onConflict: 'session_id,student_id' })
+      .select()
+    if (error) throw new Error(error.message)
+    return (data ?? []).map(fromDB)
+  },
+
   // Bulk fetch for overview tables. Returns { sessions, records, enrollments }:
   // sessions [{ id, date }] trong khoảng, records chỉ gồm bản ghi tường minh
-  // (thiếu = có mặt), enrollments [{ studentId, enrolledAt, droppedAt }] để
+  // (thiếu = chưa điểm danh), enrollments [{ studentId, enrolledAt, droppedAt }] để
   // caller giới hạn mẫu số theo ngày vào lớp qua `summarizeAttendance`.
   async getByClassRange(classId, fromDate, toDate) {
     const [{ data: sessions, error: sessErr }, { data: enrolls, error: enrErr }] = await Promise.all([
